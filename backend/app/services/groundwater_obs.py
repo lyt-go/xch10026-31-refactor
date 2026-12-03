@@ -38,7 +38,7 @@ class GroundwaterObsService(BaseModuleService):
         """标记异常水位时联动钻孔异常标记。"""
         if action == "标记异常":
             bh_id = entry.get("钻孔编号", "")
-            with store.edit("borehole_record"):
+            with store.mutate("borehole_record"):
                 bh_rows = store.rows("borehole_record")
                 for bh in bh_rows:
                     if bh.get("钻孔编号") == bh_id:

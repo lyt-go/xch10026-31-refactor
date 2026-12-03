@@ -37,7 +37,7 @@ class QualityCheckService(BaseModuleService):
         for mod_key in store.module_names():
             if mod_key in ("quality_check", "data_archive"):
                 continue
-            with store.edit(mod_key):
+            with store.mutate(mod_key):
                 mod_rows = store.rows(mod_key)
                 for row in mod_rows:
                     if any(

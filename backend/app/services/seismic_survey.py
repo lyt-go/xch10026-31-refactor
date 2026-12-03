@@ -1,10 +1,17 @@
-"""物探测试领域服务：跨模块约束 — 测试以钻孔为基准，物探结果联动承载力分析。"""
+"""物探测试领域服务：跨模块约束 — 测试以钻孔为基准，物探结果联动承载力分析。
+
+每一次「处理数据」都重新核验本次实际使用的仪器，不复用采集阶段或上一次
+动作的标定读取结果。
+"""
 from __future__ import annotations
 
 from typing import Any
 
+from app import calibration
 from app.services.base import BaseModuleService
 from app.store import store
+
+EQUIPMENT_ALIASES = ("实际使用仪器", "使用仪器", "仪器编号", "仪器")
 
 
 class SeismicSurveyService(BaseModuleService):
@@ -17,19 +24,20 @@ class SeismicSurveyService(BaseModuleService):
     STATUS_ORDER = ["待采集", "已采集", "已处理", "异常测线"]
     ACTION_RULES = {"上传数据": "已采集", "处理数据": "已处理", "标记异常": "异常测线"}
     NEGATIVE_ACTIONS = []
+    # 物探的登记入口沿用原口径：不参与设备异常拦截。
+    EQUIPMENT_GUARDED = False
+    EXTRA_FIELDS = ["实际使用仪器"]
+    ACTION_VALUE_FIELDS = list(EQUIPMENT_ALIASES)
+    FIELD_ALIASES = {alias: "实际使用仪器" for alias in EQUIPMENT_ALIASES}
 
     def _check_cross_constraint(
         self, entry: dict[str, Any], action: str, target: str
     ) -> str | None:
-        """处理数据前需有设备处于标定有效状态。"""
+        """处理数据前按本次实际使用的仪器重新判定标定状态。"""
         if action == "处理数据":
-            equip_rows = store.rows("equipment_calib")
-            valid = any(
-                r.get("status") == "已标定" and not r.get("abnormal")
-                for r in equip_rows
-            )
-            if not valid and equip_rows:
-                return f"cross_constraint_seismic_no_valid_equipment"
+            serial = str(entry.get("实际使用仪器") or entry.get("仪器编号") or "")
+            if not calibration.can_start_action(serial or None):
+                return "cross_constraint_seismic_no_valid_equipment"
         return None
 
     def get_seismic_lines_summary(self) -> dict[str, Any]:

@@ -43,7 +43,7 @@ class DataArchiveService(BaseModuleService):
             report = next((r for r in report_rows if r.get("报告编号") == archive_target), None)
             if report:
                 project_name = report.get("所属项目", "")
-                with store.edit("project_register"):
+                with store.mutate("project_register"):
                     proj_rows = store.rows("project_register")
                     for proj in proj_rows:
                         if proj.get("项目名称") == project_name:

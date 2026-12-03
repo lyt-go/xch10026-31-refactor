@@ -35,7 +35,9 @@ class Store:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            # 每次提交一个独立 token；标定资料的读取缓存按它归属，
+            # 上一次动作读到的快照不会被下一次动作继续当成新校验。
+            token = self.active.set((db, module, records, object()))
             try:
                 yield
                 db.execute(
@@ -44,6 +46,39 @@ class Store:
                 )
             finally:
                 self.active.reset(token)
+
+    @contextmanager
+    def mutate(self, module):
+        """在调用方已有的提交边界内改写另一个模块。
+
+        嵌套的 ``edit`` 会另开数据库连接并在 ``BEGIN IMMEDIATE`` 上互锁；
+        这里在同一条连接、同一个提交边界里完成跨模块联动，动作要么一起提交，
+        要么一起回滚。
+        """
+        active = self.active.get()
+        if active is None:
+            with self.edit(module):
+                yield
+            return
+
+        db, current, records, token = active
+        if module == current:
+            yield
+            return
+        other = self.read(db, module)
+        nested = self.active.set((db, module, other, token))
+        try:
+            yield
+            db.execute(
+                "UPDATE modules SET records=? WHERE name=?",
+                (json.dumps(other, ensure_ascii=False), module),
+            )
+        finally:
+            self.active.reset(nested)
+
+    def transaction_token(self):
+        active = self.active.get()
+        return active[3] if active else None
 
     @staticmethod
     def read(db, module):
@@ -58,7 +93,7 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
+            db, current, records, _token = active
             return records if module == current else self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)

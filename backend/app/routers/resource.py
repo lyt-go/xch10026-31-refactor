@@ -109,7 +109,9 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    # 入参契约不变：values 可选，只有扩展动作会用到（如本次实际使用的仪器）。
+    entry, message = service.run_action(
+        entry_id, payload.action.strip(), payload.values or None)
     return ActionResult(ok=entry is not None, message=message, entry=entry)
 
 

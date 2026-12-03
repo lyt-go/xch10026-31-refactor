@@ -73,5 +73,7 @@ npm run dev
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。
 - 各模块的校验和状态流转位于对应的服务文件中。
+- 仪器标定判定统一在 `backend/app/calibration.py`：原位「记录数据」、室内「开始试验」、
+  物探「处理数据」和登记入口共用同一套读取与判定，不再各自比较标定字段。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。

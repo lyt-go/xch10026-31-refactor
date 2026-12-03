@@ -29,3 +29,5 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 可选办理资料（本次实际使用的仪器等）；既有调用方不传时行为不变。
+    values: dict[str, Any] | None = None

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app import calibration
 from app.services.base import BaseModuleService
 from app.store import store
 
@@ -30,12 +31,7 @@ class LabTestService(BaseModuleService):
                 return f"cross_constraint_lab_test_{sample_id}_sample_not_found"
             if soil.get("status") not in ("已送检", "检测完成"):
                 return f"cross_constraint_lab_test_{sample_id}_sample_not_sent"
-            equip_rows = store.rows("equipment_calib")
-            valid_equip = any(
-                r.get("status") == "已标定" and not r.get("abnormal")
-                for r in equip_rows
-            )
-            if not valid_equip and equip_rows:
+            if not calibration.can_start_action():
                 return f"cross_constraint_lab_test_no_valid_equipment"
         if action == "提交报告":
             if not str(entry.get("试验结果", "")).strip():
@@ -48,7 +44,7 @@ class LabTestService(BaseModuleService):
         """提交报告后联动更新土样状态为检测完成。"""
         if action == "提交报告":
             sample_id = entry.get("样品编号", "")
-            with store.edit("soil_sample"):
+            with store.mutate("soil_sample"):
                 soil_rows = store.rows("soil_sample")
                 for soil in soil_rows:
                     if soil.get("样品编号") == sample_id:

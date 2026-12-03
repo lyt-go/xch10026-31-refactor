@@ -37,7 +37,7 @@ class StratumLayerService(BaseModuleService):
         """当标记争议时，联动将所属钻孔标记为异常。"""
         if action == "标记争议":
             borehole_id = entry.get("所属钻孔", "")
-            with store.edit("borehole_record"):
+            with store.mutate("borehole_record"):
                 bh_rows = store.rows("borehole_record")
                 for bh in bh_rows:
                     if bh.get("钻孔编号") == borehole_id:

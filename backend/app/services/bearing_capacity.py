@@ -49,7 +49,7 @@ class BearingCapacityService(BaseModuleService):
             test = next((r for r in test_rows if r.get("测试编号") == test_id), None)
             if test:
                 borehole_id = test.get("测试钻孔", "")
-                with store.edit("borehole_record"):
+                with store.mutate("borehole_record"):
                     bh_rows = store.rows("borehole_record")
                     for bh in bh_rows:
                         if bh.get("钻孔编号") == borehole_id:

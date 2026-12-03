@@ -9,8 +9,10 @@
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any
 
+from app import calibration
 from app.store import store
 
 
@@ -142,6 +144,19 @@ class BaseModuleService:
     ACTION_RULES: dict[str, str] = {}
     NEGATIVE_ACTIONS: list[str] = []
     ACTION_HOLD = None
+    # 扩展动作（复核、更正等）：不套用通用状态表，由子类自带办理与回执。
+    EXTRA_ACTIONS: set[str] = set()
+    # 可选落库字段（证书、设备序列号、绑定委托等）。默认不下发到列表，
+    # 以免改变既有接口的字段集合。
+    EXTRA_FIELDS: list[str] = []
+    EXTRA_LIST_FIELDS: list[str] = []
+    # 动作入参允许覆盖的额外字段。
+    ACTION_VALUE_FIELDS: list[str] = []
+    # 别名 -> 规范字段（登记与动作共用）。
+    FIELD_ALIASES: dict[str, str] = {}
+    # 登记入口是否复用设备标定资料：默认只看 EQUIPMENT_MODULES，
+    # 个别模块可以显式声明不参与。
+    EQUIPMENT_GUARDED: bool | None = None
 
     # ------------ 基础 CRUD ------------
 
@@ -198,29 +213,48 @@ class BaseModuleService:
         rows = store.rows(self.MODULE)
         entry = {"id": max((int(row.get("id", 0)) for row in rows), default=0) + 1}
         entry.update({field: values.get(field) for field in self.LIST_FIELDS})
+        # 额外资料（凭据、设备序列号等）：登记入口入参不变，传了才落库。
+        for field in (*self.EXTRA_FIELDS, *self.ACTION_VALUE_FIELDS):
+            if field in values:
+                entry[field] = values.get(field)
+        self._normalize_extra_fields(entry)
         entry["status"] = self.STATUS_ORDER[0]
         entry["pending"] = True
         entry["abnormal"] = False
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self, entry_id: int, action: str, values: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+            return self._run_action(entry_id, action, values or {})
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _run_action(
+        self, entry_id: int, action: str, values: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
+        values = values or {}
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
         target = self.ACTION_RULES.get(action)
-        if target is None:
+        if target is None and action not in self.EXTRA_ACTIONS:
             return None, f"动作「{action}」不属于{self.MODULE}可执行范围"
+
+        # 动作自带的办理资料（本次实际使用仪器、更正单等）先落到记录上，
+        # 随后的约束检查看到的就是本次提交的内容。
+        for field in (*self.EXTRA_FIELDS, *self.ACTION_VALUE_FIELDS):
+            if field in values:
+                entry[field] = values.get(field)
+        self._normalize_extra_fields(entry)
+
+        if target is None:
+            return self._run_extra_action(entry, action)
 
         # 跨模块操作前约束检查
         constraint_err = self._check_cross_constraint(entry, action, target)
         if constraint_err:
             return None, constraint_err
-
         hold = self.ACTION_HOLD
         if hold and action == hold["action"]:
             field = hold["match_field"]
@@ -235,11 +269,31 @@ class BaseModuleService:
         entry["status"] = target
         entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
+        self._run_after_actions(entry, action, target, values)
 
         # 动作后副作用：联动上一级模块状态
         self._propagate_status_change(entry, action, target)
 
         return entry, f"{self.ENTITY}已{action}"
+
+    def _run_extra_action(
+        self, entry: dict[str, Any], action: str
+    ) -> tuple[dict[str, Any] | None, str]:
+        """扩展动作的办理入口，由需要复核/更正流程的子类覆盖。"""
+        return None, f"动作「{action}」不属于{self.MODULE}可执行范围"
+
+    def _normalize_extra_fields(self, entry: dict[str, Any]) -> None:
+        """把登记/动作入参里的别名字段归一（由 FIELD_ALIASES 声明）。"""
+        for alias, canonical in self.FIELD_ALIASES.items():
+            if alias != canonical and entry.get(alias):
+                entry[canonical] = str(entry[alias])
+                return
+
+    def _run_after_actions(
+        self, entry: dict[str, Any], action: str, target: str, values: dict[str, Any]
+    ) -> None:
+        """通用动作的状态落定后，补充办理记录（子类覆盖）。"""
+        return None
 
     # ------------ 跨模块引用验证 ------------
 
@@ -268,14 +322,18 @@ class BaseModuleService:
 
     def _validate_equipment_status(self, values: dict[str, Any]) -> str | None:
         """检查关联设备标定是否有效。"""
-        equip_modules = EQUIPMENT_MODULES.get(self.MODULE, [])
-        if not equip_modules:
+        guarded = (
+            self.EQUIPMENT_GUARDED
+            if self.EQUIPMENT_GUARDED is not None
+            else bool(EQUIPMENT_MODULES.get(self.MODULE))
+        )
+        if not guarded:
             return None
-        for eq_module in equip_modules:
-            equip_rows = store.rows(eq_module)
-            for eq_row in equip_rows:
-                if eq_row.get("abnormal") or eq_row.get("status") == "不合格":
-                    return f"equip_calib_failed_{eq_row.get('仪器编号', 'unknown')}"
+        # 登记入口沿用原口径：只会被异常设备或不合格设备拦下，
+        # 标定资料为空或全部过期时照常登记。
+        blocking = calibration.first_registration_blocker()
+        if blocking is not None:
+            return f"equip_calib_failed_{blocking.get('仪器编号', 'unknown')}"
         return None
 
     def _check_cross_constraint(

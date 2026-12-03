@@ -45,7 +45,7 @@ class SoilSampleService(BaseModuleService):
         """送检登记时，将关联的实验室试验推进为"待试验"。"""
         if action == "送检登记":
             sample_id = entry.get("样品编号", "")
-            with store.edit("lab_test"):
+            with store.mutate("lab_test"):
                 lab_rows = store.rows("lab_test")
                 for lab in lab_rows:
                     if lab.get("样品编号") == sample_id and lab.get("status") not in ("已报告", "试验中"):
